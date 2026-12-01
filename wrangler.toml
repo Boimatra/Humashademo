@@ -9,6 +9,8 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/media/*", "/robots.txt", "/sitemap.xml"]
 
-# Database is created automatically on first deploy (images are stored in it too).
+# Database (also stores uploaded images). Already created by the earlier deploy attempt.
 [[d1_databases]]
 binding = "DB"
+database_name = "humashademo-db"
+database_id = "c6485095-06c3-4a25-a7b8-7f42a6679908"
