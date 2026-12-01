@@ -1,4 +1,4 @@
-name = "humasha-goods-wholesalers"
+name = "humashademo"
 main = "worker/index.ts"
 compatibility_date = "2025-09-01"
 
@@ -9,9 +9,6 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/media/*", "/robots.txt", "/sitemap.xml"]
 
-# Database and image storage are created automatically on first deploy.
+# Database is created automatically on first deploy (images are stored in it too).
 [[d1_databases]]
 binding = "DB"
-
-[[r2_buckets]]
-binding = "MEDIA_BUCKET"

@@ -343,7 +343,23 @@ function GalleryEditor({ content, setContent }: { content: SiteContent; setConte
     setUploadStatus('Uploading…');
     try {
       const form = new FormData();
-      form.append('file', file);
+      let toSend: Blob = file;
+      let sendName = file.name;
+      if (file.type !== 'image/svg+xml') {
+        try {
+          const bitmap = await createImageBitmap(file);
+          const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(bitmap.width * scale);
+          canvas.height = Math.round(bitmap.height * scale);
+          canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          let quality = 0.85;
+          let blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+          while (blob && blob.size > 900_000 && quality > 0.4) { quality -= 0.15; blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality)); }
+          if (blob) { toSend = blob; sendName = 'image.jpg'; }
+        } catch { /* fall back to the original file */ }
+      }
+      form.append('file', toSend, sendName);
       const response = await fetch('/api/admin/media', { method: 'POST', credentials: 'include', body: form });
       if (!response.ok) throw new Error('Upload failed');
       const result = await response.json() as { url: string };
@@ -355,7 +371,7 @@ function GalleryEditor({ content, setContent }: { content: SiteContent; setConte
       setUploading(false);
     }
   };
-  return <div className="editor-page"><EditorIntro title="Gallery" description="Add project and company images from Cloudflare R2, then control what appears publicly." /><div className="add-row"><input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="Image title" /><label className="upload-button"><Upload size={16} /> {uploading ? 'Uploading…' : 'Choose image'}<input type="file" accept="image/jpeg,image/png,image/webp,image/svg+xml" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} /></label><button className="button button-orange" onClick={add}><Plus size={16} /> Add image</button></div>{uploadStatus && <p className="upload-status">{uploadStatus}</p>}<div className="gallery-admin-grid">{content.gallery.map((image) => <div className="gallery-admin-card" key={image.id}><img src={image.imageUrl} alt="" /><div><strong>{image.title}</strong><button className="icon-button" onClick={() => setContent((current) => ({ ...current, gallery: current.gallery.filter((item) => item.id !== image.id) }))}><X size={17} /></button></div></div>)}</div><div className="upload-note"><ShieldCheck size={18} /><span>Uploads are validated and stored in Cloudflare R2 by the Pages Function. The browser never receives storage credentials.</span></div></div>;
+  return <div className="editor-page"><EditorIntro title="Gallery" description="Add project and company images, then control what appears publicly." /><div className="add-row"><input value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} placeholder="Image title" /><label className="upload-button"><Upload size={16} /> {uploading ? 'Uploading…' : 'Choose image'}<input type="file" accept="image/jpeg,image/png,image/webp,image/svg+xml" disabled={uploading} onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} /></label><button className="button button-orange" onClick={add}><Plus size={16} /> Add image</button></div>{uploadStatus && <p className="upload-status">{uploadStatus}</p>}<div className="gallery-admin-grid">{content.gallery.map((image) => <div className="gallery-admin-card" key={image.id}><img src={image.imageUrl} alt="" /><div><strong>{image.title}</strong><button className="icon-button" onClick={() => setContent((current) => ({ ...current, gallery: current.gallery.filter((item) => item.id !== image.id) }))}><X size={17} /></button></div></div>)}</div><div className="upload-note"><ShieldCheck size={18} /><span>Images are automatically resized and stored securely in your website database.</span></div></div>;
 }
 
 function EditorIntro({ title, description }: { title: string; description: string }) { return <div className="editor-intro"><span className="admin-kicker">Manage content</span><h2>{title}</h2><p>{description}</p></div>; }

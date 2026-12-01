@@ -3,10 +3,8 @@ import { SCHEMA_STATEMENTS } from './schema';
 /* Minimal local types so no extra packages are needed. */
 type Env = {
   DB: any;
-  MEDIA_BUCKET: any;
   ASSETS: { fetch: (request: Request) => Promise<Response> };
   SESSION_SECRET?: string;
-  MEDIA_PUBLIC_URL?: string;
 };
 
 type Item = { id: string; title?: string; name?: string; description?: string; icon?: string; location?: string; imageUrl?: string; isVisible?: boolean };
@@ -197,35 +195,50 @@ async function setup(request: Request, env: Env): Promise<Response> {
 }
 
 const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']);
+const MAX_UPLOAD = 1_000_000; // ~1 MB (images are shrunk automatically by the admin page before upload)
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return btoa(binary);
+}
+
 async function uploadMedia(request: Request, env: Env): Promise<Response> {
   if (!(await requireAdmin(request, env))) return json({ error: 'Not authorized.' }, 401);
   try {
     const form = await request.formData();
     const file = form.get('file') as any;
-    if (!file || typeof file === 'string' || file.size > 5 * 1024 * 1024 || !allowedTypes.has(file.type)) {
-      return json({ error: 'Use a JPG, PNG, WebP, or SVG image up to 5 MB.' }, 400);
+    if (!file || typeof file === 'string' || !allowedTypes.has(file.type)) {
+      return json({ error: 'Use a JPG, PNG, WebP, or SVG image.' }, 400);
     }
-    const extension = file.type === 'image/jpeg' ? 'jpg' : file.type === 'image/svg+xml' ? 'svg' : file.type.split('/')[1];
-    const key = `media/${crypto.randomUUID()}.${extension}`;
-    await env.MEDIA_BUCKET.put(key, file.stream(), { httpMetadata: { contentType: file.type, cacheControl: 'public, max-age=31536000, immutable' } });
-    const url = env.MEDIA_PUBLIC_URL ? `${env.MEDIA_PUBLIC_URL.replace(/\/$/, '')}/${key}` : `/${key}`;
-    return json({ url, key });
+    if (file.size > MAX_UPLOAD) return json({ error: 'Image is too large (max 1 MB).' }, 400);
+    const id = crypto.randomUUID();
+    const data = bytesToBase64(new Uint8Array(await file.arrayBuffer()));
+    await env.DB.prepare('INSERT INTO media (id, content_type, data) VALUES (?, ?, ?)').bind(id, file.type, data).run();
+    const key = `media/${id}`;
+    return json({ url: `/${key}`, key });
   } catch {
     return json({ error: 'Upload could not be completed.' }, 500);
   }
 }
 
 async function serveMedia(pathname: string, env: Env): Promise<Response> {
-  const key = decodeURIComponent(pathname.slice(1));
-  if (!key.startsWith('media/') || key.includes('..')) return new Response('Not found', { status: 404 });
-  const object = await env.MEDIA_BUCKET.get(key);
-  if (!object) return new Response('Not found', { status: 404 });
-  const headers = new Headers();
-  headers.set('content-type', object.httpMetadata?.contentType ?? 'application/octet-stream');
-  headers.set('cache-control', 'public, max-age=31536000, immutable');
-  headers.set('x-content-type-options', 'nosniff');
-  headers.set('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
-  return new Response(object.body, { headers });
+  const id = decodeURIComponent(pathname.slice('/media/'.length));
+  if (!/^[0-9a-f-]{36}$/.test(id)) return new Response('Not found', { status: 404 });
+  const row = await env.DB.prepare('SELECT content_type, data FROM media WHERE id = ?').bind(id).first();
+  if (!row) return new Response('Not found', { status: 404 });
+  const binary = atob(row.data as string);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Response(bytes, {
+    headers: {
+      'content-type': row.content_type as string,
+      'cache-control': 'public, max-age=31536000, immutable',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    },
+  });
 }
 
 /* ---------- Main entry ---------- */
